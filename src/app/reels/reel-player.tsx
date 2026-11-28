@@ -22,6 +22,7 @@ import {
 
 import { ReelProgress } from "./reel-progress";
 import { ReelStage } from "./reel-stage";
+import { SpeedMenu } from "./speed-menu";
 import { useReelClock } from "./use-reel-clock";
 import { useReelWords, type WordState } from "./use-reel-words";
 
@@ -40,7 +41,8 @@ const TAP_PX = 12;
  * - Swipe up: next reel; swipe down: previous reel (within the post, or the
  *   whole TOTW, depending on where it was opened; it stops at the last word).
  * - Keys: ←/→ screens, ↑/↓ reels, Space pause, Esc close; ▲ ▼ buttons too.
- * - Speed 1× … 2× (voice and animations together), remembered on the device.
+ * - Speed 1× … 2× from a menu (voice and animations together), remembered on
+ *   the device; the reel is paused while the menu is open.
  *
  * A reel that isn't ready is prepared first ("Preparing this reel…"). Reels
  * need a connection: offline, the player waits with a message.
@@ -62,6 +64,7 @@ export function ReelPlayer({
   const [index, setIndex] = useState(startIndex);
   const [direction, setDirection] = useState<"up" | "down" | null>(null);
   const [speed, setSpeed] = useSpeed();
+  const [speedMenu, setSpeedMenu] = useState(false);
   // One audio element for the whole session: iOS keeps it unlocked after a tap.
   const audio = useRef<HTMLAudioElement>(null);
   const getAudio = useCallback(() => audio.current, []);
@@ -103,7 +106,13 @@ export function ReelPlayer({
   }, [router, closeHref]);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center gap-6 bg-[#050506] select-none">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center gap-6 bg-[#050506] select-none"
+      // A click beside the player closes the speed menu.
+      onClick={(event) => {
+        if (event.target === event.currentTarget) setSpeedMenu(false);
+      }}
+    >
       <audio ref={audio} preload="auto" />
 
       <div
@@ -119,7 +128,9 @@ export function ReelPlayer({
           direction={direction}
           offline={offline}
           speed={speed}
-          onSpeed={() => setSpeed(nextSpeed(speed))}
+          onSpeed={setSpeed}
+          speedMenu={speedMenu}
+          onSpeedMenu={setSpeedMenu}
           getAudio={getAudio}
           go={go}
           close={close}
@@ -127,8 +138,8 @@ export function ReelPlayer({
         />
       </div>
 
-      {/* Computer: previous / next reel. */}
-      <div className="hidden flex-col gap-3 lg:flex">
+      {/* Computer: previous / next reel. Inert under the speed menu: a click only closes it. */}
+      <div className="hidden flex-col gap-3 lg:flex" inert={speedMenu}>
         <button
           type="button"
           onClick={() => go(-1)}
@@ -161,6 +172,8 @@ function ReelSession({
   offline,
   speed,
   onSpeed,
+  speedMenu,
+  onSpeedMenu,
   getAudio,
   go,
   close,
@@ -172,7 +185,9 @@ function ReelSession({
   direction: "up" | "down" | null;
   offline: boolean;
   speed: ReelSpeed;
-  onSpeed: () => void;
+  onSpeed: (speed: ReelSpeed) => void;
+  speedMenu: boolean;
+  onSpeedMenu: (open: boolean) => void;
   getAudio: () => HTMLAudioElement | null;
   go: (step: 1 | -1) => void;
   close: () => void;
@@ -181,7 +196,7 @@ function ReelSession({
   const [userPaused, setUserPaused] = useState(false);
   const [held, setHeld] = useState(false);
   const data = state.kind === "ready" ? state.data : null;
-  const paused = userPaused || held || offline;
+  const paused = userPaused || held || offline || speedMenu;
   const clock = useReelClock({
     screens: data?.screens ?? null,
     src: data?.audioUrl ?? null,
@@ -313,8 +328,26 @@ function ReelSession({
         )}
       </div>
 
-      {/* Top: progress per screen, the word, k/N, speed, close. */}
-      <div className="pointer-events-none absolute inset-x-0 top-0 z-10 bg-gradient-to-b from-bg via-bg/85 to-transparent px-3 pt-[max(0.6rem,env(safe-area-inset-top))] pb-4">
+      {/* Under the speed menu: a tap outside it only closes it, and never reaches the stage. */}
+      {speedMenu ? (
+        <div
+          className="absolute inset-0 z-40 touch-none"
+          aria-hidden="true"
+          onClick={() => onSpeedMenu(false)}
+          onContextMenu={(event) => event.preventDefault()}
+          data-reel-backdrop=""
+        />
+      ) : null}
+
+      {/*
+       * Top: progress per screen, the word, k/N, speed, close. With the speed menu
+       * open, the bar has no layer of its own: only the menu is above the backdrop.
+       */}
+      <div
+        className={`pointer-events-none absolute inset-x-0 top-0 bg-gradient-to-b from-bg via-bg/85 to-transparent px-3 pt-[max(0.6rem,env(safe-area-inset-top))] pb-4 ${
+          speedMenu ? "" : "z-10"
+        }`}
+      >
         <ReelProgress
           screens={data?.screens ?? null}
           position={clock.position}
@@ -335,20 +368,7 @@ function ReelSession({
           >
             {word.wordIndex}/{word.wordCount}
           </p>
-          <button
-            type="button"
-            data-reel-control=""
-            data-reel-speed=""
-            onClick={(event) => {
-              onSpeed();
-              // A tap or a click leaves no focus on it: Space keeps pausing the reel.
-              if (event.detail > 0) event.currentTarget.blur();
-            }}
-            className="pointer-events-auto h-8 min-w-12 rounded-full border border-line-strong bg-surface-2/90 px-2.5 text-xs font-bold text-fg tabular-nums"
-            aria-label={`Speed ${speed}×, change`}
-          >
-            {speed}×
-          </button>
+          <SpeedMenu speed={speed} open={speedMenu} onOpenChange={onSpeedMenu} onSelect={onSpeed} />
           <button
             type="button"
             data-reel-control=""
@@ -432,11 +452,6 @@ function Waiting({
       ) : null}
     </div>
   );
-}
-
-function nextSpeed(speed: ReelSpeed): ReelSpeed {
-  const at = REEL_SPEEDS.indexOf(speed);
-  return REEL_SPEEDS[(at + 1) % REEL_SPEEDS.length]!;
 }
 
 // The speed, remembered on the device: a tiny store over localStorage.

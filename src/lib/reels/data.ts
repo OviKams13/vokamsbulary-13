@@ -46,7 +46,7 @@ export type ReelWordData = {
 };
 
 /** Speeds of the player (voice and animations together). */
-export const REEL_SPEEDS = [1, 1.2, 1.25, 1.5, 1.75, 2] as const;
+export const REEL_SPEEDS = [1, 1.25, 1.5, 1.75, 2] as const;
 export type ReelSpeed = (typeof REEL_SPEEDS)[number];
 
 /** Set by a ▶ button before it opens the player, so ✕ goes back to that page. */
