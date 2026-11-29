@@ -1,10 +1,10 @@
 import "server-only";
 
-import { and, asc, eq, gte, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 
 import { toExplanationContent } from "@/lib/explanation";
-import type { ReelScope, ReelWord, ReelWordData } from "@/lib/reels/data";
+import type { ReelManifestEntry, ReelScope, ReelWord, ReelWordData } from "@/lib/reels/data";
 
 import { db } from "./index";
 import { explanations, postRanks, posts, reels, termExamples, terms, ttsCalls } from "./schema";
@@ -121,6 +121,31 @@ export async function getReelWordData(termId: string): Promise<ReelWordData | nu
     reviewColor: row.reviewColor,
     reviewChangedAt: row.reviewChangedAt?.getTime() ?? null,
   };
+}
+
+/**
+ * Every reel of the published posts with its version (16.2, the device's copy):
+ * the device downloads the ready ones it doesn't hold, and removes those that
+ * aren't listed anymore. Newest post first, so a full device keeps the newest.
+ */
+export async function listReelManifest(): Promise<ReelManifestEntry[]> {
+  const rows = await db
+    .select({
+      termId: reels.termId,
+      status: reels.status,
+      audioPathname: reels.audioPathname,
+      updatedAt: reels.updatedAt,
+    })
+    .from(reels)
+    .innerJoin(terms, eq(terms.id, reels.termId))
+    .innerJoin(posts, and(eq(posts.id, reels.postId), eq(posts.status, "published")))
+    .orderBy(desc(posts.publishedAt), asc(terms.position));
+  return rows.map((row) => ({
+    termId: row.termId,
+    ready: row.status === "ready",
+    audioPathname: row.audioPathname,
+    updatedAt: row.updatedAt.toISOString(),
+  }));
 }
 
 /**

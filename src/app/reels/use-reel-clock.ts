@@ -91,6 +91,8 @@ export function useReelClock({
     element.addEventListener("loadeddata", onReady);
     element.pause();
     if (element.getAttribute("src") !== src) {
+      // Another file for the same reel: the current line is sought again.
+      voiceStarted.current = false;
       element.src = src;
       element.load();
     } else {
@@ -106,6 +108,8 @@ export function useReelClock({
   useEffect(() => {
     const element = getAudio();
     if (!element) return;
+    // The default rate too: loading a file sets the rate back to it.
+    element.defaultPlaybackRate = speed;
     element.playbackRate = speed;
     element.preservesPitch = true;
   }, [getAudio, speed]);

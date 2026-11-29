@@ -1,15 +1,23 @@
 "use client";
 
-import { useRouter } from "next/navigation";
-import { useId, useRef } from "react";
+import { useId, useRef, useSyncExternalStore } from "react";
 
 import { useConnection } from "@/components/offline/connection";
+import { useAppRouter } from "@/components/offline/navigation";
+import {
+  getDeviceReelIds,
+  noDeviceReelIds,
+  subscribeDeviceReels,
+} from "@/lib/offline/device-reels";
+import { reelWordsFromCopy } from "@/lib/offline/reel-derive";
+import { type CopyState, getCopyState, subscribeCopy } from "@/lib/offline/store";
 import { REEL_RETURN_KEY, type ReelScope, reelRoutes } from "@/lib/reels/data";
 
 import { prepareScope, scopeKey, stopPreparing, useReadiness, useReelJob } from "./reel-store";
 
 const TTS_FREE_CHARACTERS = 1_000_000;
 const OFFLINE_MESSAGE = "Reels need a connection.";
+const NO_COPY: CopyState = { status: "loading" };
 
 /**
  * A ▶ button that opens the reel player (16.3): the post page's (this post,
@@ -17,9 +25,12 @@ const OFFLINE_MESSAGE = "Reels need a connection.";
  *
  * While not every reel of its scope is ready it reads "x/N ready", and a tap
  * opens a sheet with "Play now" and "Prepare TOTW reels" (word by word, with
- * its progress and the TTS characters used this month). Offline it is dimmed
- * and a tap only shows "Reels need a connection." (14.3). Hidden when the
- * scope has no word.
+ * its progress and the TTS characters used this month). The sheet also counts
+ * the reels saved on the device (16.2).
+ *
+ * Offline (and in the offline app), it plays at once if at least one reel of
+ * its scope is on the device; otherwise it is dimmed and a tap only shows
+ * "Reels need a connection." (14.3). Hidden when the scope has no word.
  */
 export function ReelButton({
   scope,
@@ -32,13 +43,21 @@ export function ReelButton({
   /** Post page: the word tab on screen (1-based). */
   startWord?: number;
 }) {
-  const router = useRouter();
+  const router = useAppRouter();
   const { offline, copyMode, notify } = useConnection();
   const readiness = useReadiness(scope);
   const job = useReelJob();
   const sheet = useRef<HTMLDialogElement>(null);
   const titleId = useId();
-  const unavailable = offline || copyMode;
+  const onDevice = useSyncExternalStore(subscribeDeviceReels, getDeviceReelIds, noDeviceReelIds);
+  const copy = useSyncExternalStore(subscribeCopy, getCopyState, () => NO_COPY);
+  const disconnected = offline || copyMode;
+  // The scope's words: the server's list, or the offline copy's without it.
+  const words =
+    readiness?.words ??
+    (copy.status === "ready" ? reelWordsFromCopy(copy.copy, scope, onDevice) : []);
+  const saved = words.filter((word) => onDevice.has(word.termId)).length;
+  const unavailable = disconnected && saved === 0;
 
   if (readiness?.total === 0) return null;
   const complete = readiness !== null && readiness.ready === readiness.total;
@@ -55,10 +74,12 @@ export function ReelButton({
 
   function onClick() {
     if (unavailable) {
-      notify(copyMode ? "Reels: reload the page first (offline copy)." : OFFLINE_MESSAGE);
+      // In the offline app with the network back, a reload brings the live page.
+      notify(offline ? OFFLINE_MESSAGE : "Reels: reload the page first (offline copy).");
       return;
     }
-    if (complete || readiness === null) play();
+    // Disconnected, nothing can be prepared: straight to the saved reels.
+    if (disconnected || complete || readiness === null) play();
     else sheet.current?.showModal();
   }
 
@@ -125,6 +146,9 @@ export function ReelButton({
             <p className="mt-1.5 text-sm text-fg-soft">
               {readiness.ready} of {readiness.total} reels ready. A reel that isn&apos;t ready is
               prepared when you reach it (about a minute).
+            </p>
+            <p className="mt-1 text-sm text-fg-soft" data-reel-device="">
+              On this device: {saved} of {readiness.total}
             </p>
             <div className="mt-4 h-2 overflow-hidden rounded-full bg-line-strong">
               <span

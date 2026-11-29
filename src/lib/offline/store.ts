@@ -1,6 +1,7 @@
 import type { ReviewChange, ReviewResult } from "@/lib/review";
 
 import { COPY_FORMAT, type OfflineCopy } from "./copy";
+import { wipeDeviceReels } from "./device-reels";
 import { applyReviewToCopy, readPending } from "./review-queue";
 import { askServiceWorker, unregisterServiceWorker } from "./service-worker";
 
@@ -11,8 +12,8 @@ import { askServiceWorker, unregisterServiceWorker } from "./service-worker";
  * `syncOfflineCopy()` downloads it again (`GET /api/offline`, with the ETag
  * of the copy held, so an unchanged copy costs a 304), saves it and tells the
  * pages that read it. A 401 means this device no longer has the access code
- * (code or secret changed): the copy, the stored app files and the service
- * worker are all deleted.
+ * (code or secret changed): the copy, the saved reels, the stored app files
+ * and the service worker are all deleted.
  */
 
 const DB_NAME = "vk13-offline";
@@ -150,13 +151,14 @@ function exclusive<T>(task: () => Promise<T>): Promise<T> {
   return result;
 }
 
-/** Everything offline on this device: the copy, the stored app files, the worker. */
+/** Everything offline on this device: the copy, the reels, the stored app files, the worker. */
 export async function wipeOfflineData() {
   setState({ status: "empty" });
   await new Promise<void>((resolve) => {
     const request = indexedDB.deleteDatabase(DB_NAME);
     request.onsuccess = request.onerror = request.onblocked = () => resolve();
   });
+  await wipeDeviceReels();
   await askServiceWorker({ type: "wipe" });
   // The page can delete the worker's caches too (same origin): no wait on the worker.
   if ("caches" in window) {

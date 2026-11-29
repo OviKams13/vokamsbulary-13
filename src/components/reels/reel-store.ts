@@ -2,6 +2,8 @@
 
 import { useEffect, useSyncExternalStore } from "react";
 
+import { holdReelDownloads } from "@/lib/offline/reel-activity";
+import { downloadDeviceReel, syncDeviceReels } from "@/lib/offline/reel-download";
 import { type ReelScope, type ReelWord, reelRoutes } from "@/lib/reels/data";
 
 /**
@@ -77,8 +79,11 @@ export async function refreshReadiness(scope: ReelScope): Promise<Readiness | nu
     total: words.length,
     ready: words.filter((word) => word.ready).length,
   };
+  const before = readiness.get(scopeKey(scope));
   readiness.set(scopeKey(scope), value);
   emit();
+  // A reel became ready elsewhere (publish run, another device): saved here too.
+  if (before && value.ready > before.ready) void syncDeviceReels();
   return value;
 }
 
@@ -174,7 +179,11 @@ async function run(key: string | null, words: { termId: string; headword: string
     if (stopRequested || !navigator.onLine) break;
     current = { ...current, current: word.headword };
     setJob(current);
-    const result = await prepareWord(word.termId);
+    // The background download of reels waits while this word is prepared.
+    const release = holdReelDownloads();
+    const result = await prepareWord(word.termId).finally(release);
+    // The new reel is saved on the device before the next preparation.
+    if (result.ok) await downloadDeviceReel(word.termId);
     current = {
       ...current,
       done: current.done + (result.ok ? 1 : 0),
