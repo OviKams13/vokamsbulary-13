@@ -4,8 +4,7 @@ import { notFound } from "next/navigation";
 import { ConnectionProvider } from "@/components/offline/connection";
 import { listReelWords } from "@/db/reels";
 import { getTotwOverview } from "@/db/totw";
-import { readScope } from "@/lib/reels/data";
-import { routes } from "@/lib/routes";
+import { playerStart, readScope } from "@/lib/reels/data";
 
 import { ReelPlayer } from "./reel-player";
 
@@ -28,16 +27,7 @@ export default async function ReelsPage({ searchParams }: PageProps<"/reels">) {
   const [words, { current }] = await Promise.all([listReelWords(scope), getTotwOverview()]);
   if (words.length === 0) notFound();
 
-  const w = Number(get("w"));
-  const startIndex =
-    scope.kind === "post" && Number.isInteger(w) && w >= 1 && w <= words.length ? w - 1 : 0;
-  const first = words[0]!;
-  const closeHref =
-    scope.kind === "post"
-      ? routes.post(scope.postId, startIndex + 1)
-      : first.totwNumber === current.number
-        ? routes.home
-        : routes.totw(first.totwNumber);
+  const { startIndex, closeHref } = playerStart(scope, words, get("w"), current.number);
 
   return (
     <ConnectionProvider>

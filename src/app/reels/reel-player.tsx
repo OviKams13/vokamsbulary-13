@@ -1,6 +1,5 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import {
   type CSSProperties,
   type PointerEvent as ReactPointerEvent,
@@ -12,6 +11,7 @@ import {
 } from "react";
 
 import { useConnection } from "@/components/offline/connection";
+import { useAppRouter } from "@/components/offline/navigation";
 import {
   REEL_RETURN_KEY,
   REEL_SPEEDS,
@@ -44,8 +44,9 @@ const TAP_PX = 12;
  * - Speed 1× … 2× from a menu (voice and animations together), remembered on
  *   the device; the reel is paused while the menu is open.
  *
- * A reel that isn't ready is prepared first ("Preparing this reel…"). Reels
- * need a connection: offline, the player waits with a message.
+ * A reel saved on the device plays from it, offline too. Otherwise it comes
+ * from the network, prepared first if needed ("Preparing this reel…"); offline
+ * such a reel only says it isn't on the device, and the swipe goes on.
  */
 export function ReelPlayer({
   scope,
@@ -59,8 +60,8 @@ export function ReelPlayer({
   /** Where ✕ goes when the player wasn't opened from a ▶ of the app (a direct link). */
   closeHref: string;
 }) {
-  const router = useRouter();
-  const { offline } = useConnection();
+  const router = useAppRouter();
+  const { offline, copyMode } = useConnection();
   const [index, setIndex] = useState(startIndex);
   const [direction, setDirection] = useState<"up" | "down" | null>(null);
   const [speed, setSpeed] = useSpeed();
@@ -80,7 +81,7 @@ export function ReelPlayer({
     };
   }, []);
 
-  const { words, stateOf, retry } = useReelWords(scope, initialWords, index, offline);
+  const { words, stateOf, retry } = useReelWords(scope, initialWords, index, offline, copyMode);
   const word = words[index]!;
   const isLastWord = index === words.length - 1;
 
@@ -196,7 +197,7 @@ function ReelSession({
   const [userPaused, setUserPaused] = useState(false);
   const [held, setHeld] = useState(false);
   const data = state.kind === "ready" ? state.data : null;
-  const paused = userPaused || held || offline || speedMenu;
+  const paused = userPaused || held || speedMenu;
   const clock = useReelClock({
     screens: data?.screens ?? null,
     src: data?.audioUrl ?? null,
@@ -309,7 +310,7 @@ function ReelSession({
         onContextMenu={(event) => event.preventDefault()}
         data-reel-stage=""
       >
-        {data && screen && playing && !offline ? (
+        {data && screen && playing ? (
           <ReelStage
             data={data}
             word={word}
@@ -381,7 +382,7 @@ function ReelSession({
         </div>
       </div>
 
-      {playing && !offline && (userPaused || held) ? (
+      {playing && (userPaused || held) ? (
         <div className="pointer-events-none absolute inset-0 z-10 grid place-items-center">
           <span
             data-reel-paused=""
@@ -415,8 +416,10 @@ function Waiting({
   offline: boolean;
   onRetry: () => void;
 }) {
-  const message = offline
-    ? "Reels need a connection."
+  // Offline, a reel that isn't on its way from the device isn't there.
+  const absent = state.kind === "absent" || (offline && state.kind !== "loading");
+  const message = absent
+    ? "This reel isn't on this device yet"
     : state.kind === "failed"
       ? "This reel couldn't be prepared."
       : state.kind === "missing"
@@ -426,18 +429,18 @@ function Waiting({
           : "Loading…";
   return (
     <div className="flex h-full flex-col items-center justify-center gap-4 px-8 text-center">
-      {!offline && (state.kind === "preparing" || state.kind === "loading") ? (
+      {!absent && (state.kind === "preparing" || state.kind === "loading") ? (
         <span className="spinner size-9" aria-hidden="true" />
       ) : null}
       <p role="status" data-reel-status="" className="text-base font-semibold text-fg-soft">
         {message}
       </p>
-      {state.kind === "preparing" && !offline ? (
+      {state.kind === "preparing" && !absent ? (
         <p className="max-w-64 text-sm text-muted">
           The voice and the drawings are made once, in about a minute.
         </p>
       ) : null}
-      {state.kind === "failed" && !offline ? (
+      {state.kind === "failed" && !absent ? (
         <>
           <p className="max-w-72 text-xs text-muted">{state.error}</p>
           <button

@@ -6,6 +6,7 @@ import { type ReactNode, useEffect, useMemo, useState, useSyncExternalStore } fr
 
 import { PostDetailView, selectedWord } from "@/app/(app)/post/[id]/post-detail-view";
 import { SearchView } from "@/app/(app)/search/search-view";
+import { ReelPlayer } from "@/app/reels/reel-player";
 import { BrandLogo } from "@/components/brand-logo";
 import { ConnectionProvider } from "@/components/offline/connection";
 import { type AppRouter, OfflineRouterContext } from "@/components/offline/navigation";
@@ -16,8 +17,10 @@ import { TotwFeed } from "@/components/totw-feed";
 import type { TotwOverview } from "@/db/totw";
 import type { OfflineCopy } from "@/lib/offline/copy";
 import { feedFromCopy, overviewFromCopy, postFromCopy } from "@/lib/offline/derive";
+import { reelWordsFromCopy } from "@/lib/offline/reel-derive";
 import { searchCopy } from "@/lib/offline/search";
 import { type CopyState, getCopyState, subscribeCopy } from "@/lib/offline/store";
+import { playerStart, readScope } from "@/lib/reels/data";
 import { routes } from "@/lib/routes";
 import { normalizeQuery, SEARCH_MIN_LENGTH } from "@/lib/search";
 import { parseTotwNumber } from "@/lib/totw";
@@ -29,7 +32,8 @@ const LOADING: CopyState = { status: "loading" };
  * that was asked for, whenever a page can't come from the server. It draws
  * that page on the device from the offline copy, with the same components as
  * the server pages: feed, TOTWs, quick lists, post detail (tabs, explanations,
- * French versions and examples already in the copy) and search.
+ * French versions and examples already in the copy), search, and the reel
+ * player with the reels saved on the device (16.2).
  *
  * Moving between pages stays on the device while offline: links and the
  * router change the address with `history.pushState`, which Next.js follows
@@ -124,6 +128,11 @@ function CopyPages({ copy }: { copy: OfflineCopy }) {
 
   let page: ReactNode;
   let title = "Vokamsbulary 13";
+  // The reel player is full screen, outside the app shell (as on the server).
+  let player: ReactNode = null;
+  const scope = route.kind === "reels" ? readScope(params) : null;
+  // Which of these reels are saved is for the player to see, word by word.
+  const reelWords = scope ? reelWordsFromCopy(copy, scope, new Set()) : [];
 
   if (route.kind === "feed") {
     const totw = overview.totws.find((item) => item.number === route.number)!;
@@ -157,6 +166,16 @@ function CopyPages({ copy }: { copy: OfflineCopy }) {
         results={query.length >= SEARCH_MIN_LENGTH ? searchCopy(copy, query) : null}
       />
     );
+  } else if (scope && reelWords.length > 0) {
+    title = "Reels · Vokamsbulary 13";
+    player = (
+      <ReelPlayer
+        key={params.toString()}
+        scope={scope}
+        initialWords={reelWords}
+        {...playerStart(scope, reelWords, params.get("w"), overview.current.number)}
+      />
+    );
   } else if (route.kind === "network") {
     page = (
       <Message
@@ -173,13 +192,14 @@ function CopyPages({ copy }: { copy: OfflineCopy }) {
     document.title = title;
   }, [title]);
 
-  return <AppShell overview={overview}>{page}</AppShell>;
+  return player ?? <AppShell overview={overview}>{page}</AppShell>;
 }
 
 type Route =
   | { kind: "feed"; number: number }
   | { kind: "post"; id: string }
   | { kind: "search" }
+  | { kind: "reels" }
   | { kind: "network" }
   | { kind: "missing" };
 
@@ -189,6 +209,7 @@ function matchRoute(pathname: string, overview: TotwOverview): Route {
     return { kind: "feed", number: overview.current.number };
   }
   if (pathname === routes.searchPath) return { kind: "search" };
+  if (pathname === "/reels") return { kind: "reels" };
   if (pathname === routes.newPost || pathname.startsWith(`${routes.newPost}/`)) {
     return { kind: "network" };
   }

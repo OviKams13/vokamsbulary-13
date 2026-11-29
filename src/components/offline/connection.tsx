@@ -12,6 +12,7 @@ import {
   useSyncExternalStore,
 } from "react";
 
+import { syncDeviceReels } from "@/lib/offline/reel-download";
 import { flushReviewChanges } from "@/lib/offline/review-sync";
 import { registerServiceWorker } from "@/lib/offline/service-worker";
 import { syncOfflineCopy } from "@/lib/offline/store";
@@ -29,7 +30,8 @@ import { syncOfflineCopy } from "@/lib/offline/store";
  * and downloads the copy of the posts again when the app opens online, when
  * the connection comes back, when the app comes back to the screen and on
  * navigations (at most every 30 s for those two). At each of those moments it
- * first sends the review colours and highlights changed offline (Phase 15).
+ * first sends the review colours and highlights changed offline (Phase 15),
+ * and after the copy it saves the ready reels on the device (16.2).
  */
 
 type Connection = {
@@ -104,7 +106,11 @@ export function ConnectionProvider({
     const sent = flushReviewChanges();
     if (!force && Date.now() - lastRefresh.current < REFRESH_EVERY_MS) return;
     lastRefresh.current = Date.now();
-    void sent.then(() => syncOfflineCopy());
+    void sent
+      .then(() => syncOfflineCopy())
+      .then((granted) => {
+        if (granted) void syncDeviceReels();
+      });
   }, []);
 
   // Opening the app: register the worker, then refresh the copy.
